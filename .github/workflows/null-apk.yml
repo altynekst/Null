@@ -1,0 +1,109 @@
+name: Null APK (arm64)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "Architecture"
+        required: true
+        default: arm64
+        type: choice
+        options:
+          - arm64
+          - arm
+          - x86_64
+          - all
+
+permissions:
+  contents: write
+
+concurrency:
+  group: null-apk
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      CARGO_HTTP_MULTIPLEXING: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fix line endings
+        run: |
+          find scripts -type f \( -name '*.sh' -o -name 'gradlew' -o -name '*.gradle' -o -name '*.properties' -o -name '*.pro' \) -exec sed -i 's/\r$//' {} +
+          find scripts -type f \( -name '*.sh' -o -name 'gradlew' \) -exec chmod +x {} +
+          sed -i 's/\r$//' src/game/version.h 2>/dev/null || true
+
+      - name: Add prebuilt Android libraries
+        run: |
+          git clone --depth 1 https://github.com/ddnet/ddnet-libs /tmp/upstream-libs
+          find ddnet-libs -type d -name android -prune -exec rm -rf {} +
+          rm -rf ddnet-libs/sdl/java
+          (cd /tmp/upstream-libs && find . -type d \( -name android -o -path './sdl/java' \) -prune -print) | while read -r d; do
+            mkdir -p "ddnet-libs/$d"
+            cp -r "/tmp/upstream-libs/$d/." "ddnet-libs/$d/"
+          done
+          ls ddnet-libs/sdl ddnet-libs/curl || true
+
+      - name: Prepare Linux
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ninja-build openjdk-21-jdk openssl
+          curl -LO https://github.com/Kitware/CMake/releases/download/v3.22.1/cmake-3.22.1-Linux-x86_64.tar.gz
+          mkdir -p /home/runner/cmake
+          tar --strip-components 1 -C /home/runner/cmake -xf cmake-3.22.1-Linux-x86_64.tar.gz
+          rustup default 1.92.0
+          cargo install cargo-ndk
+          rustup target add armv7-linux-androideabi i686-linux-android aarch64-linux-android x86_64-linux-android
+          scripts/android/download_android_sdk.sh /home/runner
+
+      - name: Install Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.3.296.0
+          cache: true
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            ./
+
+      - name: Build APK
+        env:
+          TW_KEY_NAME: /home/runner/App.jks
+          TW_KEY_ALIAS: "Tapk-Key"
+        run: |
+          printf '%s' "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" | base64 -d > /home/runner/App.jks
+          export TW_KEY_PW="TapkSign2026"
+          export TW_VERSION_CODE="$(grep '#define DDNET_VERSION_NUMBER' src/game/version.h 2>/dev/null | awk '{print $3}' | tr -d '\r')"
+          [ -n "$TW_VERSION_CODE" ] || export TW_VERSION_CODE=1
+          export TW_VERSION_NAME="$(grep '#define GAME_RELEASE_VERSION_INTERNAL' src/game/version.h 2>/dev/null | awk '{print $3}' | tr -d '\r')"
+          [ -n "$TW_VERSION_NAME" ] || export TW_VERSION_NAME="19.8"
+          echo "version: $TW_VERSION_NAME ($TW_VERSION_CODE)"
+          export ANDROID_HOME="/home/runner/Android/Sdk"
+          unset ANDROID_SDK_ROOT
+          export PATH=/home/runner/cmake/bin:$PATH
+          scripts/android/cmake_android.sh "${{ inputs.arch || 'arm64' }}" Null org.null.client Release build-null
+          mkdir artifacts
+          mv build-null/Null.apk artifacts/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: null-android-${{ inputs.arch || 'arm64' }}
+          path: artifacts
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "null-v${{ github.run_number }}" artifacts/*.apk \
+            --title "Null v${{ github.run_number }} (arm64)" \
+            --notes "Null Client — сборка arm64 (64 бита) из сурса на телефоне." \
+            --latest || gh release upload "null-v${{ github.run_number }}" artifacts/*.apk --clobber
