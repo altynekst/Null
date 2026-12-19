@@ -39,16 +39,64 @@ jobs:
           find scripts -type f \( -name '*.sh' -o -name 'gradlew' \) -exec chmod +x {} +
           sed -i 's/\r$//' src/game/version.h 2>/dev/null || true
 
+      - name: Ensure cmake/checksummed_extra.txt
+        run: |
+          if [ ! -f cmake/checksummed_extra.txt ]; then
+            mkdir -p cmake
+            cat > cmake/checksummed_extra.txt <<'EOT'
+          ${CMAKE_VERSION}
+          ${PROJECT_VERSION}
+          ${TARGET_BITS}
+          ${TARGET_CPU_ARCHITECTURE}
+          ${CMAKE_SYSTEM_NAME}
+          ${WEBSOCKETS}
+          ${MYSQL}
+          ${AUTOUPDATE}
+          ${INFORM_UPDATE}
+          ${VIDEORECORDER}
+          ${UPNP}
+          ${ANTIBOT}
+          ${HEADLESS_CLIENT}
+          ${CLIENT}
+          ${SERVER}
+          ${TOOLS}
+          ${STEAM}
+          ${DISCORD}
+          ${DISCORD_DYNAMIC}
+          ${DEV}
+          ${CMAKE_BUILD_TYPE}
+          ${CMAKE_CXX_COMPILER_ID}
+          EOT
+            echo 'восстановлен cmake/checksummed_extra.txt (теряется при передаче сурса)'
+          fi
+
       - name: Add prebuilt Android libraries
         run: |
-          git clone --depth 1 https://github.com/ddnet/ddnet-libs /tmp/upstream-libs
-          find ddnet-libs -type d -name android -prune -exec rm -rf {} +
-          rm -rf ddnet-libs/sdl/java
-          (cd /tmp/upstream-libs && find . -type d \( -name android -o -path './sdl/java' \) -prune -print) | while read -r d; do
-            mkdir -p "ddnet-libs/$d"
-            cp -r "/tmp/upstream-libs/$d/." "ddnet-libs/$d/"
+          # ddnet-libs в DDNet оформлен submodule: в zip-сурсе с GitHub его НЕТ.
+          # Нет папки или она неполная — клонируем ddnet-libs целиком из upstream
+          # (заголовки include/ + статические либы <pkg>/android/libarm64/*.a).
+          if [ ! -f ddnet-libs/curl/include/curl/curl.h ]; then
+            rm -rf ddnet-libs
+            git clone --depth 1 https://github.com/ddnet/ddnet-libs ddnet-libs || { sleep 8; rm -rf ddnet-libs; git clone --depth 1 https://github.com/ddnet/ddnet-libs ddnet-libs; }
+            rm -rf ddnet-libs/.git
+            echo "ddnet-libs склонирован целиком из ddnet/ddnet-libs (в zip-сурсе его нет)"
+          else
+            # ddnet-libs уже в сурсе — обновляем только android-либы и SDL java
+            rm -rf /tmp/upstream-libs
+            git clone --depth 1 https://github.com/ddnet/ddnet-libs /tmp/upstream-libs
+            find ddnet-libs -type d -name android -prune -exec rm -rf {} + 2>/dev/null || true
+            rm -rf ddnet-libs/sdl/java
+            (cd /tmp/upstream-libs && find . -type d \( -name android -o -path './sdl/java' \) -prune -print) | while read -r d; do
+              mkdir -p "ddnet-libs/$d"
+              cp -r "/tmp/upstream-libs/$d/." "ddnet-libs/$d/"
+            done
+          fi
+          # ключевые файлы проверяем здесь — падаем сразу с понятной ошибкой,
+          # а не где-то посреди configure CMake
+          for p in ddnet-libs/curl/include/curl/curl.h ddnet-libs/curl/android/libarm64/libcurl.a ddnet-libs/freetype/android/libarm64/libfreetype.a ddnet-libs/sdl/android/libarm64/libSDL2.a ddnet-libs/sdl/java/org; do
+            [ -e "$p" ] || { echo "НЕ НАЙДЕНО: $p — ddnet-libs неполный"; exit 1; }
           done
-          ls ddnet-libs/sdl ddnet-libs/curl || true
+          echo "ddnet-libs готов: $(find ddnet-libs -name '*.a' | wc -l) статических либ, SDL java на месте"
 
       - name: Prepare Linux
         run: |
