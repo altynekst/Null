@@ -110,11 +110,21 @@ jobs:
           rustup target add armv7-linux-androideabi i686-linux-android aarch64-linux-android x86_64-linux-android
           scripts/android/download_android_sdk.sh /home/runner
 
-      - name: Install Vulkan SDK
-        uses: humbletim/install-vulkan-sdk@v1.2
-        with:
-          version: 1.3.296.0
-          cache: true
+      - name: Install Vulkan shader tools
+        run: |
+          # humbletim/install-vulkan-sdk@v1.2 с version 1.3.296.0 больше не
+          # работает: LunarG удалил старые SDK со своего CDN —
+          # sdk.lunarg.com/sdk/download/1.3.296.0/linux/vulkan_sdk.tar.gz
+          # отвечает 404 (проверено 19.12.2026; свежие версии типа 1.4.304.0
+          # живы — убрали именно старые). Для android-цели SDK и не нужен:
+          # cmake/FindVulkan.cmake при TARGET_OS=android берёт vulkan/vulkan.h
+          # и libvulkan.so из самого NDK (minSdkVersion 24). Хосту нужны только
+          # компиляторы шейдеров — без них BuildVulkanShaders.cmake даёт
+          # FATAL_ERROR, ставим через apt (пакеты ubuntu-24.04).
+          sudo apt-get install -y glslang-tools spirv-tools
+          command -v glslangValidator
+          command -v spirv-opt
+          echo "glslangValidator + spirv-opt готовы (Vulkan-шейдеры соберутся)"
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
