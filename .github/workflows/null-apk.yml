@@ -160,7 +160,24 @@ jobs:
             exit 1
           fi
           echo "исключения C++ включены (код Null использует try/catch)"
-          scripts/android/cmake_android.sh "${{ inputs.arch || 'arm64' }}" Null org.null.client Release build-null
+          # build.sh из DDNet переносит java-пакет: mv org/ddnet/client ->
+          # org/<новый>/client. mv НЕ создаёт промежуточные каталоги: для любого
+          # пакета кроме org.ddnet.client родительского каталога нет, и mv падает
+          # с "No such file or directory" (поймано на CI 19.12.2026,
+          # run 50487202981; CMake-часть при этом проходит целиком).
+          # Добавляем mkdir родительского каталога перед mv (идемпотентно).
+          if ! grep -qF 'mkdir -p "$(dirname "src/main/java/${APK_PACKAGE_FOLDER}")"' scripts/android/files/build.sh; then
+            sed -i 's|mv src/main/java/org/ddnet/client src/main/java/"${APK_PACKAGE_FOLDER}"|mkdir -p "$(dirname "src/main/java/${APK_PACKAGE_FOLDER}")"\n\tmv src/main/java/org/ddnet/client src/main/java/"${APK_PACKAGE_FOLDER}"|' scripts/android/files/build.sh
+          fi
+          grep -qF 'mkdir -p "$(dirname "src/main/java/${APK_PACKAGE_FOLDER}")"' scripts/android/files/build.sh || { echo "ОШИБКА: не смог пропатчить build.sh — mv-строка изменилась (обновился upstream?)"; exit 1; }
+          # AGP 8 требует валидный java-пакет в namespace: 'null' — ключевое слово
+          # Java, org.null.client запрещено ("Namespace 'org.null.client' is not a
+          # valid Java package name" — поймано локальной сборкой 19.12.2026; javac
+          # тоже не компилирует 'package org.null.client'). JNI-склейка целиком
+          # генерируется из имени пакета (ANDROID_PACKAGE_NAME_JNI), поэтому
+          # меняем на валидный org.nullclient одним аргументом — приложение
+          # останется тем же Null Client.
+          scripts/android/cmake_android.sh "${{ inputs.arch || 'arm64' }}" Null org.nullclient Release build-null
           mkdir artifacts
           mv build-null/Null.apk artifacts/
 
