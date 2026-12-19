@@ -147,6 +147,19 @@ jobs:
           export ANDROID_HOME="/home/runner/Android/Sdk"
           unset ANDROID_SDK_ROOT
           export PATH=/home/runner/cmake/bin:$PATH
+          # DDNet собирает C++ с -fno-exceptions («Disable exceptions as DDNet
+          # does not use them», CMakeLists.txt), а авторский код Null использует
+          # try/catch — на android clang даёт «cannot use 'try' with exceptions
+          # disabled» (поймано на CI 19.12.2026, run 50483275700, файл
+          # src/game/client/null/ml_persistence.cpp). Для android-сборки включаем
+          # исключения: комментируем строку на лету — сурс на телефоне не трогаем,
+          # при повторном запуске строки уже нет и sed ничего не меняет.
+          sed -i 's|add_cxx_compiler_flag_if_supported(OUR_FLAGS -fno-exceptions)|# Null: exceptions enabled (Null code uses try/catch)|' CMakeLists.txt
+          if grep -qF 'add_cxx_compiler_flag_if_supported(OUR_FLAGS -fno-exceptions)' CMakeLists.txt; then
+            echo "ОШИБКА: не смог включить исключения — строка -fno-exceptions в CMakeLists.txt изменилась (обновился upstream?)"
+            exit 1
+          fi
+          echo "исключения C++ включены (код Null использует try/catch)"
           scripts/android/cmake_android.sh "${{ inputs.arch || 'arm64' }}" Null org.null.client Release build-null
           mkdir artifacts
           mv build-null/Null.apk artifacts/
