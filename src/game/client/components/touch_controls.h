@@ -72,6 +72,12 @@ public:
 	bool HasEditingChanges() const { return m_EditingChanges; }
 	void SetEditingChanges(bool EditingChanges) { m_EditingChanges = EditingChanges; }
 
+	// Null touch fly patch v1: whether a normalized touch position
+	// (0.0..1.0 on the screen) lands on any visible touch button. The
+	// fly / hands-off touch selection takes over only the fingers that
+	// are not pressing a virtual button.
+	bool IsPointOnAnyButton(vec2 NormalizedPosition) const;
+
 	class CUnitRect
 	{
 	public:

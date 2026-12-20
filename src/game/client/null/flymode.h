@@ -43,6 +43,9 @@ public:
 	void OnRender() override;
 	bool OnInput(const IInput::CEvent &Event) override;
 	bool OnCursorMove(float x, float y, IInput::ECursorType CursorType) override;
+	// Null touch fly patch v1: raw finger states (phones do not get
+	// synthetic mouse events, see OnTouchState in flymode.cpp).
+	bool OnTouchState(const std::vector<IInput::CTouchFingerState> &vTouchFingerStates) override;
 
 	/** Whether the mode is on and actually driving a character. */
 	bool IsActive() const { return m_HasOutput; }
@@ -84,6 +87,10 @@ private:
 	friend struct CNullFlyModeTestAccess;
 	CNetObj_PlayerInput m_HandsOffWanted{};
 	vec2 m_Selection = vec2(0.5f, 0.5f);
+	// Null touch fly patch v1: the finger currently driving the selection.
+	IInput::CTouchFinger m_TouchFinger = {};
+	bool m_TouchActive = false;
+	vec2 m_TouchLastPos = {};
 	vec2 m_Look = vec2(1.0f, 0.0f);
 	vec2 m_VisualAim = vec2(1.0f, 0.0f);
 	vec2 m_IdleLook = vec2(120.0f, 0.0f);

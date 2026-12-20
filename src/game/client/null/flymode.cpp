@@ -117,6 +117,7 @@ void CFlyMode::ResetSelection(bool KeepCommands)
 {
 	m_RouteStage = 0;
 	m_PrecisionTravel = false;
+	m_TouchActive = false; // Null touch fly patch v1
 	if(!KeepCommands) m_CombatEnabled = false;
 	m_CombatGrip = false;
 	m_SelectButton = 0;
@@ -1216,6 +1217,188 @@ bool CFlyMode::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 	const float Zoom = GameClient()->m_Camera.m_Zoom;
 	m_Target += vec2(x, y) * Zoom;
 	return true;
+}
+
+// Null touch fly patch v1: DDNet disables synthetic mouse from touch
+// (SDL_TOUCH_MOUSE_EVENTS is set to "0" in client.cpp), so on phones the
+// desktop flow — the cursor follows the mouse, the marker is placed with the
+// left button — never fires. The raw finger states arrive instead through the
+// OnTouchState chain, where CFlyMode sits before CTouchControls in the input
+// stack. While a fly selection mode is active, a finger on the free screen
+// area (not on a touch button) drives the selection like the desktop mouse:
+//  - hands-off in spectator: a tap places the flight marker at the tap point
+//    (the desktop click commits at the camera center; on a phone the finger
+//    itself is the pointer, so the marker goes where the user tapped);
+//  - hands-off while alive: press-drag-release selection with player picking
+//    and box selecting, committed on the lift like CompleteSelection does;
+//  - plain fly (including spectating without hands-off): the finger places
+//    and drags the marker, like a held left button on the desktop.
+// The touch is consumed while tracked, so virtual buttons keep working for
+// other fingers and nothing changes for desktop players.
+bool CFlyMode::OnTouchState(const std::vector<IInput::CTouchFingerState> &vTouchFingerStates)
+{
+        if(Client()->State() != IClient::STATE_ONLINE || (!HandsOffSpecSelectable() && !Selectable() && !Engaged()) ||
+                GameClient()->m_Menus.IsActive() || GameClient()->m_GameConsole.IsActive() ||
+                GameClient()->m_Chat.IsActive() || GameClient()->m_Spectator.IsActive() ||
+                GameClient()->m_Scoreboard.IsActive() || GameClient()->m_Emoticon.IsActive())
+        {
+                m_TouchActive = false;
+                return false;
+        }
+
+        const bool SpecSelectable = HandsOffSpecSelectable();
+        const bool Select = Selectable();
+        const bool FlyTouch = !SpecSelectable && !Select;
+
+        // A tracked finger that is gone from the pressed set was lifted.
+        if(m_TouchActive)
+        {
+                bool StillDown = false;
+                for(const IInput::CTouchFingerState &State : vTouchFingerStates)
+                {
+                        if(State.m_Finger == m_TouchFinger)
+                        {
+                                StillDown = true;
+                                break;
+                        }
+                }
+                if(!StillDown)
+                {
+                        m_TouchActive = false;
+                        if(Select)
+                        {
+                                // Same commit as the desktop left-button release.
+                                CompleteSelection(SelectionWorld());
+                                m_SelectButton = 0;
+                                m_BoxSelecting = false;
+                        }
+                        else if(SpecSelectable)
+                        {
+                                // Snap the final destination to a safe goal, like the tap did.
+                                const vec2 At = SelectionWorld();
+                                m_Target = CFlyPath::SnapSafeGoal(Collision(), At, true, AvoidTeleportsFor(At));
+                                m_HasPath = false;
+                                m_LastPathTick = m_LastProgressTick = -1;
+                                m_Path.Clear();
+                                m_pPathJob.reset();
+                        }
+                        else if(FlyTouch)
+                                m_Dragging = false;
+                        // Do not consume the lift: the remaining fingers belong to touch
+                        // controls as usual.
+                        return false;
+                }
+        }
+
+        const IInput::CTouchFingerState *pTracked = nullptr;
+        if(m_TouchActive)
+        {
+                for(const IInput::CTouchFingerState &State : vTouchFingerStates)
+                {
+                        if(State.m_Finger == m_TouchFinger)
+                        {
+                                pTracked = &State;
+                                break;
+                        }
+                }
+        }
+        else
+        {
+                // Take over the first finger that is not on a touch button.
+                for(const IInput::CTouchFingerState &State : vTouchFingerStates)
+                {
+                        if(GameClient()->m_TouchControls.IsPointOnAnyButton(State.m_Position))
+                                continue;
+                        m_TouchFinger = State.m_Finger;
+                        m_TouchActive = true;
+                        m_TouchLastPos = State.m_Position;
+                        pTracked = &State;
+                        m_Selection = vec2(std::clamp(State.m_Position.x, 0.015f, 0.985f), std::clamp(State.m_Position.y, 0.015f, 0.985f));
+                        if(SpecSelectable)
+                        {
+                                // Tap: the marker goes exactly where the finger is and the bot
+                                // flies there (same field set as the desktop spectator click).
+                                const vec2 At = SelectionWorld();
+                                m_CombatEnabled = false;
+                                m_Attack = -1;
+                                m_Rescuing = false;
+                                m_RescueTarget = -1;
+                                m_UserTravelOverride = true;
+                                m_Target = CFlyPath::SnapSafeGoal(Collision(), At, true, AvoidTeleportsFor(At));
+                                m_HasTarget = true;
+                                m_HandsOffSlot = g_Config.m_ClDummy;
+                                m_TargetPulseTime = LocalTime();
+                                m_HasPath = false;
+                                m_NoRoute = false;
+                                m_UnfreezeRunup = false;
+                                m_UnfreezeFailCount = 0;
+                                m_TravelBasin = false;
+                                m_EscapeFailCount = 0;
+                                m_LastPathTick = m_LastProgressTick = -1;
+                                m_Path.Clear();
+                                m_pPathJob.reset();
+                                m_ManeuverTick = -1;
+                                m_NavTick = -1;
+                        }
+                        else if(Select)
+                        {
+                                // Same start as the desktop left-button press.
+                                m_SelectButton = KEY_MOUSE_1;
+                                m_SelectStart = SelectionWorld();
+                                m_SelectStartScreen = m_Selection;
+                                m_BoxSelecting = false;
+                                m_SelectionTravel = 0.0f;
+                                m_LastCursorMove = time_get();
+                                m_CameraForceReturn = false;
+                        }
+                        else
+                        {
+                                // Plain fly: place the marker under the finger and drag it.
+                                m_Dragging = true;
+                                m_Target = SelectionWorld();
+                                m_HasTarget = true;
+                                m_TargetPulseTime = LocalTime();
+                        }
+                        break;
+                }
+        }
+
+        if(!pTracked)
+                return false;
+
+        // While the finger moves, the selection follows it absolutely: on touch
+        // there is no relative cursor like the desktop mouse has.
+        const vec2 DeltaPx = (pTracked->m_Position - m_TouchLastPos) * vec2((float)Graphics()->ScreenWidth(), (float)Graphics()->ScreenHeight());
+        const float Travel = std::sqrt(DeltaPx.x * DeltaPx.x + DeltaPx.y * DeltaPx.y);
+        m_TouchLastPos = pTracked->m_Position;
+        m_Selection = vec2(std::clamp(pTracked->m_Position.x, 0.015f, 0.985f), std::clamp(pTracked->m_Position.y, 0.015f, 0.985f));
+        if(SpecSelectable)
+        {
+                if(Travel > 0.0f)
+                {
+                        // Drag: move the marker with the finger, snap again on the lift.
+                        m_Target = SelectionWorld();
+                        m_TargetPulseTime = LocalTime();
+                }
+        }
+        else if(Select)
+        {
+                if(Travel > 0.0f)
+                {
+                        m_LastCursorMove = time_get();
+                        m_CameraForceReturn = false;
+                        m_SelectionTravel += Travel;
+                        if(std::abs(m_Selection.x - m_SelectStartScreen.x) * Graphics()->ScreenWidth() > 5 ||
+                                std::abs(m_Selection.y - m_SelectStartScreen.y) * Graphics()->ScreenHeight() > 5 || m_SelectionTravel > 5)
+                                m_BoxSelecting = true;
+                }
+        }
+        else if(Travel > 0.0f)
+        {
+                // Plain fly drag: the marker follows the finger, like the desktop drag.
+                m_Target = SelectionWorld();
+        }
+        return true;
 }
 
 void CFlyMode::CompleteSelection(vec2 At)
@@ -2871,6 +3054,11 @@ bool CFlyMode::OnCursorMove(float x, float y, IInput::ECursorType CursorType)
 	(void)x;
 	(void)y;
 	(void)CursorType;
+	return false;
+}
+bool CFlyMode::OnTouchState(const std::vector<IInput::CTouchFingerState> &vTouchFingerStates)
+{
+	(void)vTouchFingerStates; // Null touch fly patch v1: fly is not compiled in
 	return false;
 }
 void CFlyMode::SetHeld(bool On)

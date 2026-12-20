@@ -818,6 +818,20 @@ bool CTouchControls::OnTouchState(const std::vector<IInput::CTouchFingerState> &
 	return true;
 }
 
+// Null touch fly patch v1: see the header comment of the declaration.
+bool CTouchControls::IsPointOnAnyButton(vec2 NormalizedPosition) const
+{
+	if(!g_Config.m_ClTouchControls)
+		return false;
+	const vec2 Point = NormalizedPosition * CalculateScreenSize();
+	for(const CTouchButton &Button : m_vTouchButtons)
+	{
+		if(Button.IsVisible() && Button.IsInside(Point))
+			return true;
+	}
+	return false;
+}
+
 void CTouchControls::OnRender()
 {
 	if(!g_Config.m_ClTouchControls)
